@@ -1,0 +1,167 @@
+// Free live stats from ESPN's public site API + player props from The Odds API.
+import { loadGames } from "./odds.server";
+import { statValue } from "./props-math";
+import { LEAGUES, type LeagueId } from "./sports";
+
+const ESPN_PATH: Record<LeagueId, string> = {
+  nba: "basketball/nba", nfl: "football/nfl", ncaaf: "football/college-football",
+  ncaab: "basketball/mens-college-basketball", nhl: "hockey/nhl", mlb: "baseball/mlb", soccer: "soccer/eng.1",
+};
+
+const cache = new Map<string, { at: number; v: unknown }>();
+async function getJson<T>(url: string, ttlMs: number): Promise<T | null> {
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.v as T;
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 Edgeline" } });
+    if (!res.ok) { console.error("Stats fetch failed", res.status, url.replace(/apiKey=[^&]+/, "apiKey=***")); return null; }
+    const v = (await res.json()) as T;
+    cache.set(url, { at: Date.now(), v });
+    return v;
+  } catch (e) { console.error("Stats fetch error", e); return null; }
+}
+const espn = <T,>(league: LeagueId, path: string, ttl = 10 * 60_000) =>
+  getJson<T>(`https://site.api.espn.com/apis/site/v2/sports/${ESPN_PATH[league]}/${path}`, ttl);
+
+// ---------- injuries ----------
+export type Injury = { team: string; player: string; position: string; status: string; detail: string; returnDate: string };
+type EspnInj = { injuries?: { displayName: string; injuries?: { status?: string; athlete?: { displayName?: string; position?: { abbreviation?: string } }; details?: { type?: string; detail?: string; returnDate?: string }; shortComment?: string }[] }[] };
+export async function loadInjuries(league: LeagueId): Promise<Injury[]> {
+  const d = await getJson<EspnInj>(`https://site.web.api.espn.com/apis/site/v2/sports/${ESPN_PATH[league]}/injuries`, 15 * 60_000);
+  return (d?.injuries ?? []).flatMap((t) => (t.injuries ?? []).map((i) => ({
+    team: t.displayName, player: i.athlete?.displayName ?? "", position: i.athlete?.position?.abbreviation ?? "",
+    status: i.status ?? "", detail: [i.details?.type, i.details?.detail].filter(Boolean).join(" · ") || (i.shortComment ?? ""), returnDate: i.details?.returnDate ?? "",
+  })));
+}
+
+// ---------- team form ----------
+export type FormGame = { date: string; opp: string; home: boolean; a: number; b: number };
+type EspnTeams = { sports?: { leagues?: { teams?: { team: { id: string; displayName: string; shortDisplayName?: string; abbreviation?: string } }[] }[] }[] };
+type EspnSched = { events?: { date: string; competitions?: { status?: { type?: { completed?: boolean } }; competitors?: { homeAway: string; team: { id: string; abbreviation?: string }; score?: { value?: number; displayValue?: string } }[] }[] }[] };
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+async function teamId(league: LeagueId, name: string) {
+  const d = await espn<EspnTeams>(league, "teams?limit=500", 24 * 3600_000);
+  const teams = d?.sports?.[0]?.leagues?.[0]?.teams ?? [];
+  const n = norm(name);
+  return teams.find((t) => norm(t.team.displayName) === n)?.team.id
+    ?? teams.find((t) => n.includes(norm(t.team.shortDisplayName ?? "~")) || norm(t.team.displayName).includes(n))?.team.id;
+}
+export async function loadTeamForm(league: LeagueId, name: string): Promise<FormGame[]> {
+  const id = await teamId(league, name);
+  if (!id) return [];
+  const d = await espn<EspnSched>(league, `teams/${id}/schedule`);
+  const out: FormGame[] = [];
+  for (const e of d?.events ?? []) {
+    const c = e.competitions?.[0];
+    if (!c?.status?.type?.completed) continue;
+    const me = c.competitors?.find((x) => x.team.id === id), op = c.competitors?.find((x) => x.team.id !== id);
+    if (!me || !op) continue;
+    const sc = (x: typeof me) => x.score?.value ?? Number(x.score?.displayValue ?? 0);
+    out.push({ date: e.date, opp: op.team.abbreviation ?? "", home: me.homeAway === "home", a: sc(me), b: sc(op) });
+  }
+  return out.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 20);
+}
+
+// ---------- trends ----------
+export type LiveTrend = { id: string; gameId: string; team: string; matchup: string; when: string; headline: string; bet: string; price: number; book: string; pct: number; sample: string };
+export async function loadTrends(league: LeagueId, day: string): Promise<{ trends: LiveTrend[]; live: boolean }> {
+  const res = await loadGames(league, day);
+  if (!res.live) return { trends: [], live: false };
+  const games = res.games.slice(0, 8);
+  const trends: LiveTrend[] = [];
+  await Promise.all(games.map(async (g) => {
+    const matchup = `${g.away.abbr} @ ${g.home.abbr}`;
+    const line = g.lines[0];
+    for (const side of ["home", "away"] as const) {
+      const team = g[side];
+      const form = (await loadTeamForm(league, team.name)).slice(0, 10);
+      if (form.length < 5) continue;
+      const wins = form.filter((f) => f.a > f.b).length;
+      const total = line?.total?.over.point;
+      const ml = line?.ml?.[side];
+      if (ml !== undefined) trends.push({ id: `${g.id}-${side}-w`, gameId: g.id, team: team.name, matchup, when: g.commence, headline: `${team.name} are ${wins}-${form.length - wins} in their last ${form.length} games`, bet: `${team.abbr} Money Line`, price: ml, book: line?.book ?? "", pct: Math.round((wins / form.length) * 100), sample: `in the last ${form.length} games` });
+      if (total !== undefined && line?.total) {
+        const overs = form.filter((f) => f.a + f.b > total).length;
+        const over = overs * 2 >= form.length;
+        const k = over ? overs : form.length - overs;
+        trends.push({ id: `${g.id}-${side}-t`, gameId: g.id, team: team.name, matchup, when: g.commence, headline: `The ${over ? "over" : "under"} ${total} hit in ${k} of the ${team.name}' last ${form.length} games`, bet: `${over ? "Over" : "Under"} ${total}`, price: over ? line.total.over.price : line.total.under.price, book: line.book, pct: Math.round((k / form.length) * 100), sample: `in the last ${form.length} games` });
+      }
+    }
+  }));
+  return { trends: trends.sort((a, b) => b.pct - a.pct), live: true };
+}
+
+// ---------- player props ----------
+export const PROP_MARKETS: Record<string, { label: string; stat: string }> = {
+  player_points: { label: "Points", stat: "points" },
+  player_rebounds: { label: "Rebounds", stat: "totalRebounds" },
+  player_assists: { label: "Assists", stat: "assists" },
+  player_threes: { label: "Three Pointers", stat: "threePointFieldGoalsMade-threePointFieldGoalsAttempted" },
+};
+export const PROP_LEAGUES: LeagueId[] = ["nba"];
+export type Quote = { price: number; book: string };
+export type LiveProp = { id: string; league: LeagueId; player: string; market: string; marketKey: string; line: number; over?: Quote; under?: Quote; matchup: string; commence: string; books: { book: string; over?: number; under?: number }[] };
+type OddsEvent = { id: string; commence_time: string; home_team: string; away_team: string };
+type OddsEventOdds = { bookmakers?: { key: string; markets: { key: string; outcomes: { name: string; description?: string; price: number; point?: number }[] }[] }[] };
+
+const abbr = (n: string) => n.split(" ").map((p) => p[0]).join("").toUpperCase().slice(0, 4);
+export async function loadProps(league: LeagueId): Promise<{ props: LiveProp[]; live: boolean; error?: string }> {
+  const key = process.env["ODDS_API_KEY"];
+  const meta = LEAGUES.find((l) => l.id === league);
+  if (!key || !meta || !PROP_LEAGUES.includes(league)) return { props: [], live: false };
+  const base = `https://api.the-odds-api.com/v4/sports/${meta.oddsKey}`;
+  const events = await getJson<OddsEvent[]>(`${base}/events?apiKey=${key}`, 5 * 60_000);
+  if (!events) return { props: [], live: false, error: "Live props are unavailable right now." };
+  const soon = events.filter((e) => Date.parse(e.commence_time) < Date.now() + 36 * 3600_000).slice(0, 6);
+  const props = new Map<string, LiveProp>();
+  await Promise.all(soon.map(async (e) => {
+    const d = await getJson<OddsEventOdds>(`${base}/events/${e.id}/odds?regions=us&markets=${Object.keys(PROP_MARKETS).join(",")}&oddsFormat=american&apiKey=${key}`, 5 * 60_000);
+    for (const b of d?.bookmakers ?? []) for (const m of b.markets) {
+      const mk = PROP_MARKETS[m.key];
+      if (!mk) continue;
+      for (const o of m.outcomes) {
+        if (!o.description || o.point === undefined) continue;
+        const id = `${o.description}-${mk.label}-${o.point}`.toLowerCase().replace(/[^a-z0-9.]+/g, "-");
+        const p = props.get(id) ?? { id, league, player: o.description, market: mk.label, marketKey: m.key, line: o.point, matchup: `${abbr(e.away_team)} @ ${abbr(e.home_team)}`, commence: e.commence_time, books: [] };
+        const row = p.books.find((x) => x.book === b.key) ?? (p.books.push({ book: b.key }), p.books[p.books.length - 1]!);
+        if (o.name === "Over") { row.over = o.price; if (!p.over || o.price > p.over.price) p.over = { price: o.price, book: b.key }; }
+        if (o.name === "Under") { row.under = o.price; if (!p.under || o.price > p.under.price) p.under = { price: o.price, book: b.key }; }
+        props.set(id, p);
+      }
+    }
+  }));
+  return { props: [...props.values()].sort((a, b) => a.commence.localeCompare(b.commence) || a.player.localeCompare(b.player)), live: true };
+}
+
+// ---------- player game log ----------
+export type PlayerLog = { team: string; position: string; games: { date: string; opp: string; value: number }[] };
+type EspnSearch = { items?: { id: string; displayName: string; league?: string }[] };
+type EspnLog = { names?: string[]; events?: Record<string, { gameDate: string; opponent?: { abbreviation?: string }; team?: { abbreviation?: string } }>; seasonTypes?: { displayName?: string; categories?: { events?: { eventId: string; stats: string[] }[] }[] }[] };
+type EspnAthlete = { athlete?: { team?: { abbreviation?: string }; position?: { abbreviation?: string } } };
+export async function loadPlayerLog(league: LeagueId, player: string, marketKey: string): Promise<PlayerLog | null> {
+  const mk = PROP_MARKETS[marketKey];
+  if (!mk) return null;
+  const s = await getJson<EspnSearch>(`https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(player)}&type=player&limit=5`, 24 * 3600_000);
+  const a = s?.items?.find((i) => i.league === league) ?? null;
+  if (!a) return null;
+  const [log, info] = await Promise.all([
+    getJson<EspnLog>(`https://site.web.api.espn.com/apis/common/v3/sports/${ESPN_PATH[league]}/athletes/${a.id}/gamelog`, 30 * 60_000),
+    getJson<EspnAthlete>(`https://site.web.api.espn.com/apis/common/v3/sports/${ESPN_PATH[league]}/athletes/${a.id}`, 24 * 3600_000),
+  ]);
+  const idx = log?.names?.indexOf(mk.stat) ?? -1;
+  if (!log || idx < 0) return null;
+  const seen = new Set<string>();
+  const games: PlayerLog["games"] = [];
+  for (const st of log.seasonTypes ?? []) {
+    if (st.displayName?.toLowerCase().includes("preseason")) continue;
+    for (const c of st.categories ?? []) for (const ev of c.events ?? []) {
+      const meta = log.events?.[ev.eventId];
+      if (!meta || seen.has(ev.eventId)) continue;
+      seen.add(ev.eventId);
+      games.push({ date: meta.gameDate, opp: meta.opponent?.abbreviation ?? "", value: statValue(ev.stats[idx]) });
+    }
+  }
+  games.sort((x, y) => y.date.localeCompare(x.date));
+  return { team: info?.athlete?.team?.abbreviation ?? "", position: info?.athlete?.position?.abbreviation ?? "", games: games.slice(0, 20) };
+}

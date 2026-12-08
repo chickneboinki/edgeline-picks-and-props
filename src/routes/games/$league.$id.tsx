@@ -1,11 +1,12 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { DataNotice, OddsButton, Pills, TeamBadge } from "@/components/app/ui";
 import { fmtDay, fmtTime } from "@/lib/dates";
 import { getGame } from "@/lib/odds.functions";
-import { bookName, LEAGUES, seeded, type LeagueId } from "@/lib/sports";
+import { bookName, LEAGUES, type LeagueId } from "@/lib/sports";
+import { getInjuries, getTeamForm } from "@/lib/stats.functions";
 
 const q = (league: LeagueId, id: string) => {
   const day = id.split("-").slice(1, 4).join("-");
@@ -32,9 +33,13 @@ function GamePage() {
   const { data } = useSuspenseQuery(q(league, params.id));
   const g = data.game;
   const [range, setRange] = useState<"5" | "10" | "20">("10");
+  const homeName = g?.home.name ?? "";
+  const { data: fullForm = [] } = useQuery({ queryKey: ["form", league, homeName], queryFn: () => getTeamForm({ data: { league, team: homeName } }), enabled: !!homeName, staleTime: 10 * 60_000 });
+  const { data: injuries = [] } = useQuery({ queryKey: ["injuries", league], queryFn: () => getInjuries({ data: { league } }), staleTime: 15 * 60_000 });
   if (!g) return null;
-  const r = seeded(g.id + "form");
-  const form = Array.from({ length: Number(range) }, (_, i) => ({ date: `${12 - Math.floor(i / 4)}/${28 - (i % 4) * 7}`, opp: ["UNI", "BMU", "SVW", "BMG", "SGE", "PAD", "VFB", "TSG", "KOE", "RBL"][i % 10] ?? "", home: r() > 0.5, a: Math.floor(r() * 5), b: Math.floor(r() * 4) }));
+  const form = fullForm.slice(0, Number(range));
+  const gameInjuries = injuries.filter((i) => i.team === g.home.name || i.team === g.away.name);
+  const overs = form.filter((f) => f.a + f.b > (g.lines[0]?.total?.over.point ?? Infinity)).length;
   const wins = form.filter((f) => f.a > f.b).length;
   const match = `${g.away.abbr} @ ${g.home.abbr}`;
   return (
@@ -69,22 +74,30 @@ function GamePage() {
           </div>
           <h2 className="mt-6 mb-2 font-display text-lg font-bold">Insights</h2>
           <div className="space-y-2">
-            <p className="rounded-xl border bg-card p-3 font-bold">{g.home.name} are {wins}-{form.length - wins} in their last {form.length} games.</p>
-            <p className="rounded-xl border bg-card p-3 font-bold">The over hit in {g.stats.overL10 / 10} of the last 10 meetings.</p>
+            {form.length > 0 ? <>
+              <p className="rounded-xl border bg-card p-3 font-bold">{g.home.name} are {wins}-{form.length - wins} in their last {form.length} games.</p>
+              {g.lines[0]?.total && <p className="rounded-xl border bg-card p-3 font-bold">The over {g.lines[0].total.over.point} hit in {overs} of {g.home.name}' last {form.length} games.</p>}
+            </> : <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">No recent results found.</p>}
           </div>
+          <h2 className="mt-6 mb-2 font-display text-lg font-bold">Injuries</h2>
+          {gameInjuries.length === 0 ? <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">No reported injuries for these teams.</p> : (
+            <ul className="divide-y rounded-2xl border bg-card text-sm shadow-card">{gameInjuries.map((i, k) => (
+              <li key={k} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 py-2"><div className="min-w-0"><p className="truncate font-bold">{i.player} <span className="text-muted-foreground">{i.position}</span></p><p className="truncate text-xs text-muted-foreground">{i.team}{i.detail ? ` · ${i.detail}` : ""}</p></div><span className={`font-bold ${i.status === "Out" ? "text-destructive" : "text-warning"}`}>{i.status}</span></li>
+            ))}</ul>
+          )}
         </section>
         <aside>
           <div className="mb-3 flex items-center justify-between"><h2 className="font-display text-lg font-bold">{g.home.abbr} form</h2><Pills items={[{ id: "5", label: "L5" }, { id: "10", label: "L10" }, { id: "20", label: "L20" }]} value={range} onChange={setRange} /></div>
           <ul className="divide-y rounded-2xl border bg-card text-sm shadow-card">
             {form.map((f, i) => (
               <li key={i} className="grid grid-cols-[48px_1fr_24px_40px] items-center gap-2 px-3 py-2">
-                <span className="text-muted-foreground">{f.date}</span><span className="font-bold">{f.home ? "vs" : "@"} {f.opp}</span>
+                <span className="text-muted-foreground">{f.date.slice(5, 10).replace("-", "/")}</span><span className="font-bold">{f.home ? "vs" : "@"} {f.opp}</span>
                 <span className={f.a > f.b ? "font-bold text-success" : f.a === f.b ? "font-bold text-warning" : "font-bold text-destructive"}>{f.a > f.b ? "W" : f.a === f.b ? "D" : "L"}</span>
                 <span className="text-right font-bold tabular-nums">{f.a}:{f.b}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-muted-foreground">Recent form is sample data until a stats provider is connected.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Results and injuries from ESPN.</p>
         </aside>
       </div>
     </div>
