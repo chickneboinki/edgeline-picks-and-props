@@ -5,7 +5,7 @@ import { useState } from "react";
 import { OddsButton, Pills } from "@/components/app/ui";
 import { hitRate, type Side } from "@/lib/props-math";
 import { bookName, LEAGUES, type LeagueId } from "@/lib/sports";
-import { logQuery, propsQuery } from "./props";
+import { logQuery, propsQuery } from "@/lib/props-queries";
 
 const isLeague = (v: unknown): v is LeagueId => LEAGUES.some((l) => l.id === v);
 

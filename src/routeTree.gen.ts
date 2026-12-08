@@ -13,8 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as PicksRouteImport } from './routes/picks'
 import { Route as ProRouteImport } from './routes/pro'
-import { Route as PropsRouteImport } from './routes/props'
 import { Route as TrendsRouteImport } from './routes/trends'
+import { Route as PropsIndexRouteImport } from './routes/props.index'
 import { Route as PropsIdRouteImport } from './routes/props.$id'
 import { Route as GamesLeagueIdRouteImport } from './routes/games/$league.$id'
 
@@ -38,20 +38,20 @@ const ProRoute = ProRouteImport.update({
   path: '/pro',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PropsRoute = PropsRouteImport.update({
-  id: '/props',
-  path: '/props',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const TrendsRoute = TrendsRouteImport.update({
   id: '/trends',
   path: '/trends',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PropsIndexRoute = PropsIndexRouteImport.update({
+  id: '/props/',
+  path: '/props/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PropsIdRoute = PropsIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => PropsRoute,
+  id: '/props/$id',
+  path: '/props/$id',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const GamesLeagueIdRoute = GamesLeagueIdRouteImport.update({
   id: '/games/$league/$id',
@@ -64,9 +64,9 @@ export interface FileRoutesByFullPath {
   '/account': typeof AccountRoute
   '/picks': typeof PicksRoute
   '/pro': typeof ProRoute
-  '/props': typeof PropsRouteWithChildren
   '/trends': typeof TrendsRoute
   '/props/$id': typeof PropsIdRoute
+  '/props/': typeof PropsIndexRoute
   '/games/$league/$id': typeof GamesLeagueIdRoute
 }
 export interface FileRoutesByTo {
@@ -74,9 +74,9 @@ export interface FileRoutesByTo {
   '/account': typeof AccountRoute
   '/picks': typeof PicksRoute
   '/pro': typeof ProRoute
-  '/props': typeof PropsRouteWithChildren
   '/trends': typeof TrendsRoute
   '/props/$id': typeof PropsIdRoute
+  '/props': typeof PropsIndexRoute
   '/games/$league/$id': typeof GamesLeagueIdRoute
 }
 export interface FileRoutesById {
@@ -85,9 +85,9 @@ export interface FileRoutesById {
   '/account': typeof AccountRoute
   '/picks': typeof PicksRoute
   '/pro': typeof ProRoute
-  '/props': typeof PropsRouteWithChildren
   '/trends': typeof TrendsRoute
   '/props/$id': typeof PropsIdRoute
+  '/props/': typeof PropsIndexRoute
   '/games/$league/$id': typeof GamesLeagueIdRoute
 }
 export interface FileRouteTypes {
@@ -97,9 +97,9 @@ export interface FileRouteTypes {
     | '/account'
     | '/picks'
     | '/pro'
-    | '/props'
     | '/trends'
     | '/props/$id'
+    | '/props/'
     | '/games/$league/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -107,9 +107,9 @@ export interface FileRouteTypes {
     | '/account'
     | '/picks'
     | '/pro'
-    | '/props'
     | '/trends'
     | '/props/$id'
+    | '/props'
     | '/games/$league/$id'
   id:
     | '__root__'
@@ -117,9 +117,9 @@ export interface FileRouteTypes {
     | '/account'
     | '/picks'
     | '/pro'
-    | '/props'
     | '/trends'
     | '/props/$id'
+    | '/props/'
     | '/games/$league/$id'
   fileRoutesById: FileRoutesById
 }
@@ -128,8 +128,9 @@ export interface RootRouteChildren {
   AccountRoute: typeof AccountRoute
   PicksRoute: typeof PicksRoute
   ProRoute: typeof ProRoute
-  PropsRoute: typeof PropsRouteWithChildren
   TrendsRoute: typeof TrendsRoute
+  PropsIdRoute: typeof PropsIdRoute
+  PropsIndexRoute: typeof PropsIndexRoute
   GamesLeagueIdRoute: typeof GamesLeagueIdRoute
 }
 
@@ -163,13 +164,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/props': {
-      id: '/props'
-      path: '/props'
-      fullPath: '/props'
-      preLoaderRoute: typeof PropsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/trends': {
       id: '/trends'
       path: '/trends'
@@ -177,12 +171,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TrendsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/props/': {
+      id: '/props/'
+      path: '/props'
+      fullPath: '/props/'
+      preLoaderRoute: typeof PropsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/props/$id': {
       id: '/props/$id'
-      path: '/$id'
+      path: '/props/$id'
       fullPath: '/props/$id'
       preLoaderRoute: typeof PropsIdRouteImport
-      parentRoute: typeof PropsRoute
+      parentRoute: typeof rootRouteImport
     }
     '/games/$league/$id': {
       id: '/games/$league/$id'
@@ -194,23 +195,14 @@ declare module '@tanstack/react-router' {
   }
 }
 
-interface PropsRouteChildren {
-  PropsIdRoute: typeof PropsIdRoute
-}
-
-const PropsRouteChildren: PropsRouteChildren = {
-  PropsIdRoute: PropsIdRoute,
-}
-
-const PropsRouteWithChildren = PropsRoute._addFileChildren(PropsRouteChildren)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
   PicksRoute: PicksRoute,
   ProRoute: ProRoute,
-  PropsRoute: PropsRouteWithChildren,
   TrendsRoute: TrendsRoute,
+  PropsIdRoute: PropsIdRoute,
+  PropsIndexRoute: PropsIndexRoute,
   GamesLeagueIdRoute: GamesLeagueIdRoute,
 }
 export const routeTree = rootRouteImport

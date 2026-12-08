@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { SlidersHorizontal, Search } from "lucide-react";
 import { useState } from "react";
 import { DataNotice, Empty, LeagueTabs, OddsButton, PageHeader, Pills } from "@/components/app/ui";
@@ -7,17 +7,14 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Switch } from "@/components/ui/switch";
 import { fmtDay, fmtTime } from "@/lib/dates";
 import { hitRate, type Side } from "@/lib/props-math";
-import { getPlayerLog, getProps } from "@/lib/stats.functions";
+import { logQuery, propsQuery } from "@/lib/props-queries";
 import { LEAGUES, type LeagueId } from "@/lib/sports";
 import type { LiveProp } from "@/lib/stats.server";
 
 const isLeague = (v: unknown): v is LeagueId => LEAGUES.some((l) => l.id === v);
 type Range = "5" | "10" | "20";
 
-export const propsQuery = (league: LeagueId) => queryOptions({ queryKey: ["props", league], queryFn: () => getProps({ data: { league } }), refetchInterval: 5 * 60_000, staleTime: 60_000 });
-export const logQuery = (league: LeagueId, player: string, marketKey: string) => queryOptions({ queryKey: ["playerlog", league, player, marketKey], queryFn: () => getPlayerLog({ data: { league, player, marketKey } }), staleTime: 30 * 60_000 });
-
-export const Route = createFileRoute("/props")({
+export const Route = createFileRoute("/props/")({
   validateSearch: (s: Record<string, unknown>): { league?: LeagueId } => (isLeague(s["league"]) ? { league: s["league"] } : {}),
   loaderDeps: ({ search }) => ({ league: search.league ?? "nba" }),
   loader: ({ context, deps }) => context.queryClient.ensureQueryData(propsQuery(deps.league)),

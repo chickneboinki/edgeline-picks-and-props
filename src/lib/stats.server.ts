@@ -122,9 +122,9 @@ export async function loadProps(league: LeagueId): Promise<{ props: LiveProp[]; 
       if (!mk) continue;
       for (const o of m.outcomes) {
         if (!o.description || o.point === undefined) continue;
-        const id = `${o.description}-${mk.label}-${o.point}`.toLowerCase().replace(/[^a-z0-9.]+/g, "-");
-        const p = props.get(id) ?? { id, league, player: o.description, market: mk.label, marketKey: m.key, line: o.point, matchup: `${abbr(e.away_team)} @ ${abbr(e.home_team)}`, commence: e.commence_time, books: [] };
-        const row = p.books.find((x) => x.book === b.key) ?? (p.books.push({ book: b.key }), p.books[p.books.length - 1]!);
+        const id: string = `${o.description}-${mk.label}-${o.point}`.toLowerCase().replace(/[^a-z0-9.]+/g, "-");
+        const p: LiveProp = props.get(id) ?? { id, league, player: o.description, market: mk.label, marketKey: m.key, line: o.point, matchup: `${abbr(e.away_team)} @ ${abbr(e.home_team)}`, commence: e.commence_time, books: [] };
+        const row = p.books.find((x: LiveProp["books"][number]) => x.book === b.key) ?? (p.books.push({ book: b.key }), p.books[p.books.length - 1]!);
         if (o.name === "Over") { row.over = o.price; if (!p.over || o.price > p.over.price) p.over = { price: o.price, book: b.key }; }
         if (o.name === "Under") { row.under = o.price; if (!p.under || o.price > p.under.price) p.under = { price: o.price, book: b.key }; }
         props.set(id, p);
