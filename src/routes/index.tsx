@@ -6,6 +6,7 @@ import { DataNotice, HitBar, LeagueTabs, OddsButton, PageHeader, Pills, TeamBadg
 import { fmtTime, nextDays, todayISO } from "@/lib/dates";
 import { getGames } from "@/lib/odds.functions";
 import { best, LEAGUES, type Game, type LeagueId } from "@/lib/sports";
+import { coverRate, marketWinProb, overRate } from "@/lib/model";
 
 const isLeague = (v: unknown): v is LeagueId => LEAGUES.some((l) => l.id === v);
 export const gamesQuery = (league: LeagueId, day: string) =>
@@ -69,6 +70,11 @@ function GameCard({ g }: { g: Game }) {
   const un = best(g.lines, (l) => l.total?.under, (v) => v.price);
   const match = `${g.away.abbr} @ ${g.home.abbr}`;
   const pt = (n?: number) => (n === undefined ? "" : n > 0 ? `+${n}` : `${n}`);
+  const win = g.model ?? marketWinProb(g.lines);
+  const f = g.form;
+  const l10 = (t?: { l10W: number; l10N: number }) => (t && t.l10N ? { pct: Math.round((t.l10W / t.l10N) * 100), note: `L10 ${t.l10W}-${t.l10N - t.l10W}` } : null);
+  const cover = (t: { margins: number[] } | undefined, point?: number) => { const c = t && point !== undefined ? coverRate(t.margins, point) : null; return c === null ? null : { pct: c, note: `Covered ${c}% L${t?.margins.length}` }; };
+  const totalRate = (over: boolean, line?: number) => { if (!f || line === undefined) return null; const o = overRate([...f.home.totals, ...f.away.totals], line); if (o === null) return null; const v = over ? o : 100 - o; return { pct: v, note: `${over ? "Over" : "Under"} hit ${v}% L10` }; };
   return (
     <article className="overflow-hidden rounded-2xl border bg-card shadow-card">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 p-4">
@@ -76,24 +82,27 @@ function GameCard({ g }: { g: Game }) {
         <div className="text-center"><p className="font-extrabold">{fmtTime(g.commence)}</p><p className="text-xs text-muted-foreground">{g.lines.length} books</p></div>
         <div className="flex min-w-0 items-center justify-end gap-2 text-right"><div className="min-w-0"><p className="truncate font-extrabold">{g.home.name}</p><p className="text-xs text-muted-foreground">{g.home.record}</p></div><TeamBadge abbr={g.home.abbr} /></div>
       </div>
-      <div className="flex items-center justify-between bg-muted px-4 py-1.5 text-xs font-bold">
-        <span>{100 - g.betPctHome}%</span><span className="text-muted-foreground">% of bets</span><span>{g.betPctHome}%</span>
-      </div>
+      {win && (
+        <div className="bg-muted px-4 py-2 text-xs font-bold">
+          <div className="flex items-center justify-between"><span>{g.away.abbr} {pctOf(win.away)}%</span><span className="text-muted-foreground">Edgeline win chance{win.draw !== undefined ? ` · Draw ${pctOf(win.draw)}%` : ""}</span><span>{pctOf(win.home)}% {g.home.abbr}</span></div>
+          <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-background"><div className="bg-foreground/70" style={{ width: `${win.away * 100}%` }} />{win.draw !== undefined && <div className="bg-muted-foreground/40" style={{ width: `${win.draw * 100}%` }} />}<div className="bg-primary" style={{ width: `${win.home * 100}%` }} /></div>
+        </div>
+      )}
       <div className="space-y-3 p-4">
         <Market title="Money Line">
-          {ml.a && <Row label={g.away.abbr} odds={<OddsButton id={`${g.id}-ml-a`} label={`${g.away.abbr} ML`} detail={match} price={ml.a.value} book={ml.a.book} />} pct={g.stats.awayL10} />}
-          {ml.h && <Row label={g.home.abbr} odds={<OddsButton id={`${g.id}-ml-h`} label={`${g.home.abbr} ML`} detail={match} price={ml.h.value} book={ml.h.book} />} pct={g.stats.homeL10} />}
+          {ml.a && <Row label={g.away.abbr} odds={<OddsButton id={`${g.id}-ml-a`} label={`${g.away.abbr} ML`} detail={match} price={ml.a.value} book={ml.a.book} />} pct={l10(f?.away)} />}
+          {ml.h && <Row label={g.home.abbr} odds={<OddsButton id={`${g.id}-ml-h`} label={`${g.home.abbr} ML`} detail={match} price={ml.h.value} book={ml.h.book} />} pct={l10(f?.home)} />}
         </Market>
         {sp.a && sp.h && (
           <Market title="Spread">
-            <Row label={`${g.away.abbr} ${pt(sp.a.value.point)}`} odds={<OddsButton id={`${g.id}-sp-a`} label={`${g.away.abbr} ${pt(sp.a.value.point)}`} detail={match} price={sp.a.value.price} book={sp.a.book} />} pct={g.stats.awayL10} />
-            <Row label={`${g.home.abbr} ${pt(sp.h.value.point)}`} odds={<OddsButton id={`${g.id}-sp-h`} label={`${g.home.abbr} ${pt(sp.h.value.point)}`} detail={match} price={sp.h.value.price} book={sp.h.book} />} pct={g.stats.homeL10} />
+            <Row label={`${g.away.abbr} ${pt(sp.a.value.point)}`} odds={<OddsButton id={`${g.id}-sp-a`} label={`${g.away.abbr} ${pt(sp.a.value.point)}`} detail={match} price={sp.a.value.price} book={sp.a.book} />} pct={cover(f?.away, sp.a.value.point)} />
+            <Row label={`${g.home.abbr} ${pt(sp.h.value.point)}`} odds={<OddsButton id={`${g.id}-sp-h`} label={`${g.home.abbr} ${pt(sp.h.value.point)}`} detail={match} price={sp.h.value.price} book={sp.h.book} />} pct={cover(f?.home, sp.h.value.point)} />
           </Market>
         )}
         {ov && un && (
           <Market title="Total O/U">
-            <Row label={`Over ${ov.value.point}`} odds={<OddsButton id={`${g.id}-o`} label={`Over ${ov.value.point}`} detail={match} price={ov.value.price} book={ov.book} />} pct={g.stats.overL10} />
-            <Row label={`Under ${un.value.point}`} odds={<OddsButton id={`${g.id}-u`} label={`Under ${un.value.point}`} detail={match} price={un.value.price} book={un.book} />} pct={100 - g.stats.overL10} />
+            <Row label={`Over ${ov.value.point}`} odds={<OddsButton id={`${g.id}-o`} label={`Over ${ov.value.point}`} detail={match} price={ov.value.price} book={ov.book} />} pct={totalRate(true, ov.value.point)} />
+            <Row label={`Under ${un.value.point}`} odds={<OddsButton id={`${g.id}-u`} label={`Under ${un.value.point}`} detail={match} price={un.value.price} book={un.book} />} pct={totalRate(false, un.value.point)} />
           </Market>
         )}
       </div>
@@ -107,12 +116,12 @@ function GameCard({ g }: { g: Game }) {
 function Market({ title, children }: { title: string; children: React.ReactNode }) {
   return <div><p className="mb-1.5 text-center text-xs font-bold text-muted-foreground">{title}</p><div className="grid grid-cols-2 gap-2">{children}</div></div>;
 }
-function Row({ label, odds, pct }: { label: string; odds: React.ReactNode; pct: number }) {
+function Row({ label, odds, pct }: { label: string; odds: React.ReactNode; pct: { pct: number; note: string } | null }) {
   return (
     <div className="rounded-xl border p-2">
       <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-extrabold">{label}</span>{odds}</div>
-      <div className="mt-2"><HitBar pct={pct} /></div>
-      <p className="mt-1 text-[11px] font-bold text-muted-foreground">L10 {pct}%</p>
+      {pct && <><div className="mt-2"><HitBar pct={pct.pct} /></div><p className="mt-1 text-[11px] font-bold text-muted-foreground">{pct.note}</p></>}
     </div>
   );
 }
+const pctOf = (p: number) => Math.round(p * 100);

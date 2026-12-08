@@ -49,6 +49,10 @@ export type Game = {
   betPctHome: number;
   /** Sample trend stats (last-10 cover rates etc). */
   stats: { homeL10: number; awayL10: number; h2hHome: number; overL10: number };
+  /** Edgeline win chance (0–1); market = books' no-vig home chance. Live games only. */
+  model?: { home: number; away: number; draw?: number; market?: number };
+  /** Real recent form from ESPN. Live games only. */
+  form?: { home: import("./model").TeamRow; away: import("./model").TeamRow; teams: number };
 };
 export type GamesResult = { games: Game[]; live: boolean; error?: string };
 

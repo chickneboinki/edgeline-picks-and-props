@@ -2,18 +2,19 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { loadGames } from "./odds.server";
 import { findEvBets } from "./ev";
+import { withModel } from "./stats.server";
 import type { LeagueId } from "./sports";
 
 const leagueSchema = z.enum(["nba", "nfl", "ncaaf", "ncaab", "nhl", "mlb", "soccer"]);
 
 export const getGames = createServerFn({ method: "GET" })
   .inputValidator((d) => z.object({ league: leagueSchema, day: z.string() }).parse(d))
-  .handler(async ({ data }) => loadGames(data.league, data.day));
+  .handler(async ({ data }) => withModel(data.league, await loadGames(data.league, data.day)));
 
 export const getGame = createServerFn({ method: "GET" })
   .inputValidator((d) => z.object({ league: leagueSchema, id: z.string(), day: z.string() }).parse(d))
   .handler(async ({ data }) => {
-    const res = await loadGames(data.league, data.day);
+    const res = await withModel(data.league, await loadGames(data.league, data.day));
     return { game: res.games.find((g) => g.id === data.id) ?? null, live: res.live };
   });
 

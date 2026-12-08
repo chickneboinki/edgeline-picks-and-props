@@ -1,7 +1,8 @@
 // Free live stats from ESPN's public site API + player props from The Odds API.
 import { loadGames } from "./odds.server";
 import { statValue } from "./props-math";
-import { LEAGUES, type LeagueId } from "./sports";
+import { findTeam, formWinProb, marketWinProb, modelWinProb, type TeamRow } from "./model";
+import { LEAGUES, type Game, type GamesResult, type LeagueId } from "./sports";
 
 const ESPN_PATH: Record<LeagueId, string> = {
   nba: "basketball/nba", nfl: "football/nfl", ncaaf: "football/college-football",
@@ -101,7 +102,7 @@ export const PROP_MARKETS: Record<string, { label: string; stat: string }> = {
 };
 export const PROP_LEAGUES: LeagueId[] = ["nba"];
 export type Quote = { price: number; book: string };
-export type LiveProp = { id: string; league: LeagueId; player: string; market: string; marketKey: string; line: number; over?: Quote; under?: Quote; matchup: string; commence: string; books: { book: string; over?: number; under?: number }[] };
+export type LiveProp = { id: string; league: LeagueId; home: string; away: string; player: string; market: string; marketKey: string; line: number; over?: Quote; under?: Quote; matchup: string; commence: string; books: { book: string; over?: number; under?: number }[] };
 type OddsEvent = { id: string; commence_time: string; home_team: string; away_team: string };
 type OddsEventOdds = { bookmakers?: { key: string; markets: { key: string; outcomes: { name: string; description?: string; price: number; point?: number }[] }[] }[] };
 
@@ -123,7 +124,7 @@ export async function loadProps(league: LeagueId): Promise<{ props: LiveProp[]; 
       for (const o of m.outcomes) {
         if (!o.description || o.point === undefined) continue;
         const id: string = `${o.description}-${mk.label}-${o.point}`.toLowerCase().replace(/[^a-z0-9.]+/g, "-");
-        const p: LiveProp = props.get(id) ?? { id, league, player: o.description, market: mk.label, marketKey: m.key, line: o.point, matchup: `${abbr(e.away_team)} @ ${abbr(e.home_team)}`, commence: e.commence_time, books: [] };
+        const p: LiveProp = props.get(id) ?? { id, league, home: e.home_team, away: e.away_team, player: o.description, market: mk.label, marketKey: m.key, line: o.point, matchup: `${abbr(e.away_team)} @ ${abbr(e.home_team)}`, commence: e.commence_time, books: [] };
         const row = p.books.find((x: LiveProp["books"][number]) => x.book === b.key) ?? (p.books.push({ book: b.key }), p.books[p.books.length - 1]!);
         if (o.name === "Over") { row.over = o.price; if (!p.over || o.price > p.over.price) p.over = { price: o.price, book: b.key }; }
         if (o.name === "Under") { row.under = o.price; if (!p.under || o.price > p.under.price) p.under = { price: o.price, book: b.key }; }
@@ -164,4 +165,65 @@ export async function loadPlayerLog(league: LeagueId, player: string, marketKey:
   }
   games.sort((x, y) => y.date.localeCompare(x.date));
   return { team: info?.athlete?.team?.abbreviation ?? "", position: info?.athlete?.position?.abbreviation ?? "", games: games.slice(0, 20) };
+}
+
+// ---------- league team table (form + defense ranks) ----------
+// One schedule call per team (~30), so it's skipped for college leagues with hundreds of teams.
+const TABLE_LEAGUES: LeagueId[] = ["nba", "nfl", "nhl", "mlb", "soccer"];
+const tableCache = new Map<LeagueId, { at: number; v: TeamRow[] }>();
+export async function loadTeamTable(league: LeagueId): Promise<TeamRow[]> {
+  if (!TABLE_LEAGUES.includes(league)) return [];
+  const hit = tableCache.get(league);
+  if (hit && Date.now() - hit.at < 60 * 60_000) return hit.v;
+  const d = await espn<EspnTeams>(league, "teams?limit=500", 24 * 3600_000);
+  const teams = (d?.sports?.[0]?.leagues?.[0]?.teams ?? []).slice(0, 40);
+  const rows = (await Promise.all(teams.map(async ({ team }) => {
+    const s = await espn<EspnSched>(league, `teams/${team.id}/schedule`, 60 * 60_000);
+    const done: { date: string; a: number; b: number }[] = [];
+    for (const e of s?.events ?? []) {
+      const c = e.competitions?.[0];
+      if (!c?.status?.type?.completed) continue;
+      const me = c.competitors?.find((x) => x.team.id === team.id), op = c.competitors?.find((x) => x.team.id !== team.id);
+      if (!me || !op) continue;
+      const sc = (x: typeof me) => x.score?.value ?? Number(x.score?.displayValue ?? 0);
+      done.push({ date: e.date, a: sc(me), b: sc(op) });
+    }
+    if (done.length === 0) return null;
+    done.sort((x, y) => y.date.localeCompare(x.date));
+    const l10 = done.slice(0, 10);
+    const w = done.filter((g) => g.a > g.b).length, l = done.filter((g) => g.a < g.b).length;
+    const avg = (f: (g: { a: number; b: number }) => number) => l10.reduce((t, g) => t + f(g), 0) / l10.length;
+    const row: TeamRow = {
+      name: team.displayName, abbr: team.abbreviation ?? "", record: `${w}-${l}`,
+      l10W: l10.filter((g) => g.a > g.b).length, l10N: l10.length, ppg: avg((g) => g.a), papg: avg((g) => g.b),
+      margins: l10.map((g) => g.a - g.b), totals: l10.map((g) => g.a + g.b), defRank: 0,
+    };
+    return row;
+  }))).filter((r): r is TeamRow => r !== null);
+  [...rows].sort((x, y) => x.papg - y.papg).forEach((r, i) => { r.defRank = i + 1; });
+  if (rows.length) tableCache.set(league, { at: Date.now(), v: rows });
+  return rows;
+}
+
+/** Adds real records, last-10 rates and Edgeline's win chance to each game. */
+export async function withModel(league: LeagueId, res: GamesResult): Promise<GamesResult> {
+  if (!res.live) return res;
+  const table = await loadTeamTable(league);
+  return {
+    ...res,
+    games: res.games.map((g) => {
+      const h = findTeam(table, g.home.name), a = findTeam(table, g.away.name);
+      const market = marketWinProb(g.lines);
+      const form = h && a ? formWinProb(league, h, a) : null;
+      const home = modelWinProb(market?.home ?? null, form);
+      const out: Game = { ...g, home: { ...g.home, record: h?.record ?? g.home.record }, away: { ...g.away, record: a?.record ?? g.away.record } };
+      if (home !== null) {
+        const draw = market?.draw;
+        out.model = draw !== undefined ? { home: home * (1 - draw), away: (1 - home) * (1 - draw), draw } : { home, away: 1 - home };
+        if (market) out.model.market = market.home;
+      }
+      if (h && a) out.form = { home: h, away: a, teams: table.length };
+      return out;
+    }),
+  };
 }
